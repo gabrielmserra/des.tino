@@ -121,6 +121,8 @@ class TransactionsTab(ctk.CTkFrame):
         self._expanded_list        = False
         self._q_expect_active      = False
         self._sort_order            = "recentes"   # "recentes" | "antigos" — por data real de pagamento
+        self._open_bill_token      = 0       # descarta respostas atrasadas (troca de mês/refresh)
+        self._open_bill_expanded   = False
 
         if tx_type in ("entrada_fixa", "entrada_variavel"):
             self._style = {"color": T.GREEN, "dim": T.GREEN_DIM}
@@ -540,7 +542,7 @@ class TransactionsTab(ctk.CTkFrame):
         wrapper = ctk.CTkFrame(self, fg_color="transparent")
         wrapper.grid(row=row, column=0, sticky="nsew", padx=28, pady=(14, 24))
         wrapper.grid_columnconfigure(0, weight=1)
-        wrapper.grid_rowconfigure(3, weight=1)
+        wrapper.grid_rowconfigure(4, weight=1)
 
         top = ctk.CTkFrame(wrapper, fg_color="transparent")
         top.grid(row=0, column=0, sticky="ew", pady=(0, 10))
@@ -570,10 +572,12 @@ class TransactionsTab(ctk.CTkFrame):
 
         self._build_filters_row(wrapper, row=1)
         self._build_quick_add(wrapper, row=2)   # escondido até expandir
+        if self._is_var_expense:
+            self._build_open_bill(wrapper, row=3)   # escondido se não há nada em aberto
 
         table = ctk.CTkFrame(wrapper, fg_color=T.CARD, corner_radius=12,
                              border_width=1, border_color=T.BORDER)
-        table.grid(row=3, column=0, sticky="nsew")
+        table.grid(row=4, column=0, sticky="nsew")
         table.grid_columnconfigure(0, weight=1)
         table.grid_rowconfigure(1, weight=1)
 
@@ -609,6 +613,102 @@ class TransactionsTab(ctk.CTkFrame):
         self._proj_total_lbl = ctk.CTkLabel(
             footer, text="", font=F(11), text_color=T.GOLD)
         # Packed/unpacked in refresh() when expectations exist
+
+    # ------------------------------------------------------------------
+    def _build_open_bill(self, parent, row: int) -> None:
+        """Bloco "Fatura em aberto": compras no cartão de meses anteriores
+        que ainda não foram pagas. Só leitura e fora do total do mês — cada
+        compra conta uma vez só, no mês em que foi feita."""
+        box = ctk.CTkFrame(parent, fg_color=T.CARD, corner_radius=12,
+                           border_width=1, border_color=T.BORDER)
+        box.grid(row=row, column=0, sticky="ew", pady=(0, 10))
+        box.grid_columnconfigure(0, weight=1)
+        self._open_bill_box = box
+
+        self._open_bill_btn = ctk.CTkButton(
+            box, text="", command=self._toggle_open_bill, anchor="w",
+            height=34, corner_radius=10, fg_color="transparent",
+            hover_color=T.CARD2, text_color=T.TEXT, font=F(12, "bold"),
+        )
+        self._open_bill_btn.grid(row=0, column=0, sticky="ew", padx=4, pady=4)
+
+        self._open_bill_list = ctk.CTkScrollableFrame(
+            box, fg_color="transparent", height=130,
+            scrollbar_button_color=T.BORDER,
+            scrollbar_button_hover_color=T.MUTED,
+        )
+        self._open_bill_list.grid(row=1, column=0, sticky="ew", padx=4, pady=(0, 6))
+        self._open_bill_list.grid_columnconfigure(0, weight=1)
+        # A barra de rolagem do CTk pede 200px por padrão e anularia o height
+        self._open_bill_list._scrollbar.configure(height=0)
+        self._open_bill_list.grid_remove()
+        self._open_bill_summary = ""
+        box.grid_remove()
+
+    def _load_open_bill_async(self) -> None:
+        self._open_bill_token += 1
+        token, month_id = self._open_bill_token, self.month_id
+
+        def _fetch():
+            try:
+                rows = db.get_open_card_purchases(month_id)
+            except Exception:
+                rows = None
+            try:
+                self.after(0, lambda: self._apply_open_bill(token, rows))
+            except Exception:
+                pass   # aba destruída (troca de tema, logout) durante a busca
+        threading.Thread(target=_fetch, daemon=True).start()
+
+    def _apply_open_bill(self, token: int, rows: Optional[List[dict]]) -> None:
+        if token != self._open_bill_token or not self.winfo_exists():
+            return
+        for w in self._open_bill_list.winfo_children():
+            w.destroy()
+        if rows is None:
+            self._open_bill_list.grid_remove()
+            self._open_bill_btn.configure(
+                text="💳  Não foi possível carregar a fatura em aberto", state="disabled")
+            self._open_bill_box.grid()
+            return
+        if not rows:
+            self._open_bill_box.grid_remove()
+            return
+
+        total = sum(float(t["amount"]) for t in rows)
+        n     = len(rows)
+        self._open_bill_summary = (
+            f"💳  Fatura em aberto de meses anteriores  ·  {n} "
+            f"{'compra' if n == 1 else 'compras'}  ·  {format_currency(total)}")
+        for i, tx in enumerate(rows):
+            card = self._card_info.get(tx.get("card_id"), {}).get("name", "Cartão")
+            d    = _tx_date(tx)
+            sub  = f"{card} · {format_date_br(d)}" if d else card
+            ctk.CTkLabel(self._open_bill_list, text=_tx_display_desc(tx), font=F(12),
+                         text_color=T.TEXT, anchor="w").grid(
+                row=i, column=0, sticky="w", padx=(10, 8), pady=2)
+            ctk.CTkLabel(self._open_bill_list, text=sub, font=F(11),
+                         text_color=T.MUTED, anchor="w").grid(
+                row=i, column=1, sticky="w", padx=8, pady=2)
+            ctk.CTkLabel(self._open_bill_list, text=format_currency(tx["amount"]),
+                         font=F(12, "bold"), text_color=T.MUTED, anchor="e").grid(
+                row=i, column=2, sticky="e", padx=(8, 10), pady=2)
+        self._open_bill_list.configure(height=min(130, 34 * n))
+        self._open_bill_btn.configure(state="normal")
+        self._render_open_bill_state()
+        self._open_bill_box.grid()
+
+    def _toggle_open_bill(self) -> None:
+        self._open_bill_expanded = not self._open_bill_expanded
+        self._render_open_bill_state()
+
+    def _render_open_bill_state(self) -> None:
+        arrow = "▾" if self._open_bill_expanded else "▸"
+        self._open_bill_btn.configure(text=f"{arrow}  {self._open_bill_summary}")
+        if self._open_bill_expanded:
+            self._open_bill_list.grid()
+        else:
+            self._open_bill_list.grid_remove()
 
     # ------------------------------------------------------------------
     def _build_filters_row(self, parent, row: int) -> None:
@@ -664,7 +764,8 @@ class TransactionsTab(ctk.CTkFrame):
             dropdown_text_color=T.TEXT, font=F(11), state="readonly",
         ).pack(side="left", padx=(0, 8))
 
-        self._date_fields_frame = ctk.CTkFrame(bar, fg_color="transparent")
+        # Sem tamanho explícito, um CTkFrame vazio ocupa 200x200 e empurra a lista
+        self._date_fields_frame = ctk.CTkFrame(bar, fg_color="transparent", width=1, height=28)
         self._date_fields_frame.pack(side="left", padx=(0, 8))
 
         def _entry(placeholder: str) -> ctk.CTkEntry:
@@ -1067,6 +1168,8 @@ class TransactionsTab(ctk.CTkFrame):
 
     # ------------------------------------------------------------------
     def refresh(self) -> None:
+        if self._is_var_expense:
+            self._load_open_bill_async()
         txs = db.get_transactions(self.month_id, self.tx_type)
 
         # Filtros de categoria/forma de pagamento — combináveis entre si e

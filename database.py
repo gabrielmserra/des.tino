@@ -17,9 +17,27 @@ _tx_cache: Dict[int, List[dict]] = {}
 # vezes por refresh).
 _months_cache: Optional[List[dict]] = None
 
+# Compras no cartão de meses anteriores ainda não faturadas, por mês de
+# referência (bloco "Fatura em aberto"). Qualquer escrita em transactions
+# pode mudar a lista de vários meses, então é sempre descartado inteiro.
+_open_card_cache: Dict[int, List[dict]] = {}
+
+
+def _invalidate_open_card() -> None:
+    # Troca o dict em vez de esvaziar: uma busca em andamento em outra
+    # thread grava no dict antigo e não ressuscita dado velho.
+    global _open_card_cache
+    _open_card_cache = {}
+
+
+def _invalidate_all_tx() -> None:
+    _tx_cache.clear()
+    _invalidate_open_card()
+
 
 def _invalidate(month_id: int) -> None:
     _tx_cache.pop(month_id, None)
+    _invalidate_open_card()
     _inv_net_cache.pop(month_id, None)
     _bill_cache.pop(month_id, None)
 
@@ -232,7 +250,7 @@ def absorb_expectation(transaction_id: int, row: dict) -> None:
         "is_expectation": False,
         "imported":       True,
     }).eq("id", transaction_id).execute()
-    _tx_cache.clear()
+    _invalidate_all_tx()
 
 
 def import_transactions_bulk(rows: List[dict]) -> None:
@@ -477,49 +495,6 @@ def get_daily_spending(days: int = 7) -> list:
             totals[d] += float(row["amount"] or 0)
 
     return [{"date": d.isoformat(), "total": totals[d]} for d in window]
-
-
-def copy_transactions_to_month(from_month_id: int, to_month_id: int) -> int:
-    """Copia gastos pós-fechamento de cartão do mês anterior para o novo mês."""
-    from datetime import date as _date
-    client  = get_client()
-    user_id = client.auth.get_user().user.id
-
-    # Mapeamento card_id → closing_day para filtrar pelo ciclo correto
-    cards        = get_cards()
-    card_closing = {c["id"]: c.get("closing_day", 1) for c in cards}
-
-    rows    = get_transactions(from_month_id)
-    to_copy = []
-    for r in rows:
-        if r["type"] == "saida_variavel" and r.get("card_id") and not r.get("is_expectation"):
-            # Só copia se foi adicionado APÓS o fechamento (pertence ao próximo ciclo)
-            card_id  = r["card_id"]
-            closing  = card_closing.get(card_id, 1)
-            raw_date = str(r.get("created_at") or "")[:10]
-            try:
-                tx_day = _date.fromisoformat(raw_date).day
-                if tx_day > closing:
-                    to_copy.append(r)
-            except ValueError:
-                pass  # data inválida → não copia
-
-    for r in to_copy:
-        row = {
-            "month_id":    to_month_id,
-            "user_id":     user_id,
-            "type":        r["type"],
-            "description": r["description"],
-            "amount":      float(r["amount"]),
-            "category":    r["category"] or "Outros",
-            "imported":    r.get("imported", False),
-        }
-        if r.get("card_id"):
-            row["card_id"] = r["card_id"]
-        client.table("transactions").insert(row).execute()
-
-    _invalidate(to_month_id)
-    return len(to_copy)
 
 
 def get_expenses_by_category(month_id: int) -> List[dict]:
@@ -791,6 +766,7 @@ def delete_card(card_id: int) -> None:
     keys = [k for k in _card_tx_cache if k.startswith(f"{card_id}_")]
     for k in keys:
         _card_tx_cache.pop(k, None)
+    _invalidate_all_tx()   # os lançamentos perdem o vínculo com o cartão
 
 
 # ---------------------------------------------------------------------------
@@ -831,8 +807,9 @@ def get_future_commitments(months: int = 6) -> List[dict]:
 def _invalidate_cards_tx_cache() -> None:
     """Uma compra parcelada mexe em `transactions` de vários meses de uma
     vez — invalida tudo em vez de tentar rastrear quais month_ids foram
-    tocados."""
-    _tx_cache.clear()
+    tocados. Também pode criar meses novos (parcelas futuras)."""
+    _invalidate_all_tx()
+    _invalidate_months()
 
 
 def get_card_transactions(card_id: int, month_id: int) -> List[dict]:
@@ -908,8 +885,19 @@ def settle_due_card_invoices() -> int:
     resp = get_client().rpc("settle_due_card_invoices").execute()
     count = int(resp.data or 0)
     if count > 0:
-        _tx_cache.clear()
+        _invalidate_all_tx()
     return count
+
+
+def get_open_card_purchases(month_id: int) -> List[dict]:
+    """Compras no cartão de meses anteriores a `month_id` cuja fatura ainda
+    não foi paga nem venceu (RPC da migração 057). Só exibição: não entra
+    em nenhum total do mês."""
+    cache = _open_card_cache
+    if month_id not in cache:
+        resp = get_client().rpc("get_open_card_purchases", {"p_month_id": month_id}).execute()
+        cache[month_id] = resp.data or []
+    return list(cache[month_id])
 
 
 def get_card_invoices(card_id: int) -> List[dict]:
@@ -942,8 +930,10 @@ def get_debit_cards() -> List[dict]:
 
 
 def clear_cache() -> None:
-    """Limpa todo o cache (chamado no logout)."""
-    _tx_cache.clear()
+    """Limpa todo o cache (chamado no logout). Todo cache novo do módulo
+    precisa entrar aqui, senão vaza dado de uma conta pra outra."""
+    _invalidate_all_tx()
+    _invalidate_months()
     _card_tx_cache.clear()
     _inv_net_cache.clear()
     _bill_cache.clear()
@@ -951,6 +941,7 @@ def clear_cache() -> None:
     _plan_items_cache.clear()
     _plan_income_items_cache.clear()
     _invalidate_debts()
+    _invalidate_fixed_bills()
     _invalidate_benefits()
 
 
@@ -1542,7 +1533,7 @@ def undo_payment(inst: dict) -> None:
     client = get_client()
     if inst.get("expense_id"):
         client.table("transactions").delete().eq("id", inst["expense_id"]).execute()
-        _tx_cache.clear()
+        _invalidate_all_tx()
     client.table("debt_installments").update({
         "paid_at": None, "expense_id": None,
     }).eq("id", inst["id"]).execute()
@@ -1553,7 +1544,7 @@ def delete_installment(inst: dict, delete_expense: bool = False) -> None:
     client = get_client()
     if delete_expense and inst.get("expense_id"):
         client.table("transactions").delete().eq("id", inst["expense_id"]).execute()
-        _tx_cache.clear()
+        _invalidate_all_tx()
     client.table("debt_installments").delete().eq("id", inst["id"]).execute()
     _invalidate_debts()
     # Recalcula o total da dívida (ou remove a dívida se ficou sem parcelas)
@@ -1575,7 +1566,7 @@ def delete_debt(debt_id: int, delete_expenses: bool = False) -> None:
         for eid in ids:
             client.table("transactions").delete().eq("id", eid).execute()
         if ids:
-            _tx_cache.clear()
+            _invalidate_all_tx()
     client.table("debts").delete().eq("id", debt_id).execute()
     _invalidate_debts()
 

@@ -11,7 +11,7 @@ from ui.theme import F
 from ui.sidebar      import Sidebar
 from ui.main_content import MainContent
 from ui.investments_hub import InvestmentsHub
-from utils.helpers   import MONTHS_PT, APP_NAME, APP_VERSION, apply_app_icon
+from utils.helpers   import MONTHS_PT, APP_NAME, APP_VERSION, apply_app_icon, default_month
 from utils.plan_strategy import suggest_allocations
 
 
@@ -108,8 +108,9 @@ class FinanceApp(ctk.CTkFrame):
             self._pending_theme_id = None
             return
 
-        if months:
-            self._select_month(months[0]["id"], months[0]["name"])
+        current = default_month(months)
+        if current:
+            self._select_month(current["id"], current["name"])
 
     # ------------------------------------------------------------------
     def _select_month(self, month_id: int, month_name: str) -> None:
@@ -204,6 +205,13 @@ class FinanceApp(ctk.CTkFrame):
         if self._main_content:
             self._main_content._refresh_dashboard()
 
+    def _on_calendar_change(self) -> None:
+        """O Calendário paga fatura e confirma previsto: além do Dashboard,
+        as abas de lançamento também ficam desatualizadas."""
+        if self._main_content:
+            self._main_content._refresh_dashboard()
+            self._main_content._on_dashboard_change()
+
     # ------------------------------------------------------------------
     def _check_benefit_renewals(self) -> None:
         """Aplica renovações de VR/VA pendentes na abertura e mostra um toast."""
@@ -223,9 +231,12 @@ class FinanceApp(ctk.CTkFrame):
         toast (housekeeping silencioso, não é uma novidade "boa")."""
         def _work():
             try:
-                db.settle_due_card_invoices()
+                count = db.settle_due_card_invoices()
             except Exception:
-                pass
+                count = 0
+            if count and self._main_content:
+                # As compras quitadas saem do bloco "Fatura em aberto"
+                self.after(0, self._main_content._on_dashboard_change)
         threading.Thread(target=_work, daemon=True).start()
 
     def _show_renewal_toast(self, summary: list) -> None:
@@ -363,7 +374,7 @@ class FinanceApp(ctk.CTkFrame):
             self._future_commitments_content.grid_remove()
         if self._calendar_content is None:
             self._calendar_content = CalendarTab(
-                self, on_change=self._on_investments_change,
+                self, on_change=self._on_calendar_change,
             )
         else:
             self._calendar_content.refresh()
@@ -384,13 +395,13 @@ class FinanceApp(ctk.CTkFrame):
             try:
                 db.create_month(name, year, month_num)
                 months = db.get_months()
-                # Copia faturas pós-fechamento do mês anterior
-                if existing_months:
-                    prev_id  = existing_months[0]["id"]  # já ordenado: mais recente primeiro
-                    new_month = next((m for m in months if m["name"] == name), None)
-                    if new_month:
-                        db.copy_transactions_to_month(prev_id, new_month["id"])
-                        self._auto_generate_plan(new_month["id"], prev_id)
+                # Mês imediatamente anterior ao novo (a lista vem do mais recente
+                # ao mais antigo e pode ter meses futuros, das parcelas)
+                prev_month = next((m for m in existing_months
+                                   if (m["year"], m["month"]) < (year, month_num)), None)
+                new_month  = next((m for m in months if m["name"] == name), None)
+                if prev_month and new_month:
+                    self._auto_generate_plan(new_month["id"], prev_month["id"])
                 self._after_add_month(name, months)
             except Exception as e:
                 from ui.dialogs import show_error

@@ -36,7 +36,9 @@ exe · **[Web]** só no site/PWA.
   lançamentos, planejamento e saldo.
 - **[Ambas]** Criar novo período ("+ Novo Período" no desktop; criado
   automaticamente ao navegar pro mês seguinte no web).
-- **[Ambas]** Navegar entre meses já criados.
+- **[Ambas]** Navegar entre meses já criados. O app e o site abrem no **mês
+  atual** (ou no mais recente já começado, se o atual não existir), mesmo que
+  existam meses futuros criados por parcelas de cartão.
 - **[Ambas]** Dia de corte configurável (ver [Configurações](#13-configurações)) —
   define a partir de que dia do mês um lançamento importado do extrato conta
   pro mês seguinte, alinhado à data de recebimento do salário.
@@ -121,6 +123,13 @@ Para cada lançamento:
   fechadas e resolvidas (pagas ou vencidas automaticamente), com período,
   total e data; cada fatura pode ser expandida pra ver os lançamentos que
   a compõem.
+- **[Ambas]** Bloco **"Fatura em aberto"** em Lançamentos (site) e Saídas
+  Variáveis (desktop), migração 057: mostra as compras no cartão de meses
+  **anteriores** ao mês aberto cuja fatura ainda não foi paga, com
+  quantidade e total; tocar/clicar abre a lista. É só leitura e **não soma
+  no total nem nas categorias do mês** — cada compra existe uma vez só, no
+  mês em que foi feita. A compra sai do bloco quando a fatura é paga (ou
+  quitada sozinha no vencimento). Sem nada em aberto, o bloco não aparece.
 - **[Ambas]** Saldo de benefícios (VR/VA) com controle de uso separado do
   saldo em conta.
 - **[Web]** Tela dedicada "Cartões" (`/cartoes`) reúne cartões de
@@ -788,7 +797,7 @@ marcação. Todas são `SECURITY INVOKER` (padrão do Postgres) — a RLS do
 usuário que chamou continua valendo dentro da função.
 
 O schema é versionado como uma sequência de migrações SQL em
-`docs/migrations/001_*.sql` a `040_*.sql` (uma por mudança, nunca
+`docs/migrations/001_*.sql` a `057_*.sql` (uma por mudança, nunca
 editadas depois de escritas), cada uma rodada manualmente pelo usuário no
 SQL Editor do Supabase. Convenção importante: `create or replace
 function` só troca a implementação se a lista de tipos de parâmetro for
@@ -992,7 +1001,7 @@ recente) é listada.
 | `get_benefit_balance_total` | — | Soma o saldo de todos os benefícios VR/VA ativos. |
 | `billing_month` | date, cutoff_day | Calcula (ano, mês) de cobrança de uma data sob um dia de corte — réplica de `utils/helpers.py:billing_month`. |
 | `recompute_cutoff_months` | cutoff_day | Remove lançamentos importados pro mês certo quando o usuário muda o dia de corte. |
-| `create_month` / `ensure_month` | nome/ano/mês | Cria um período se não existir; `create_month` também copia pro novo mês as compras no cartão feitas após o fechamento do ciclo anterior. |
+| `create_month` / `ensure_month` | nome/ano/mês | Cria um período se não existir. Desde a 057, `create_month` não copia mais compras do cartão do mês anterior (ver `get_open_card_purchases`). |
 
 **Cartões de crédito**
 | Função | Parâmetros | O que faz |
@@ -1000,6 +1009,7 @@ recente) é listada.
 | `get_cards_overview` | month_id | Por cartão: gasto no ciclo aberto ou fatura fechada pendente (o que existir), pago, em aberto, disponível, dias até fechar/vencer, `cycle_open`. `cycle_open` é `true` quando não há fatura fechada pendente (não usa mais conta de calendário — migração 039). |
 | `pay_card_bill` | card_id, month_id | Cria uma linha em `card_invoices` com o total da fatura fechada e marca (`invoice_id`) as transações correspondentes — nunca apaga lançamentos. |
 | `settle_due_card_invoices` | — | Quita automaticamente (auto_settled=true) qualquer fatura fechada cujo vencimento já passou sem pagamento manual; chamada uma vez por sessão. |
+| `get_open_card_purchases` (057) | month_id | Compras reais no cartão de meses anteriores ao informado ainda sem fatura (`invoice_id` nulo). Alimenta o bloco "Fatura em aberto"; ignora compras sem `payment_date`. |
 | `get_card_invoices` | card_id | Histórico de faturas do cartão (mais recente primeiro). |
 | `create_card_purchase` | card_id, description, category, installments (jsonb) | Cria `card_purchases` + uma transação por parcela (parcela do mês corrente é gasto real; futuras entram como previstas). |
 | `delete_remaining_card_purchase_installments` | purchase_id | Apaga só as parcelas ainda previstas (futuras) de uma compra parcelada. |
@@ -1111,6 +1121,7 @@ update/delete()`, com a regra de negócio em Python — só uma parte vira
 chamada de RPC (delegando pra mesma função SQL que o web usa, quando a
 lógica precisa ficar idêntica nos dois): `get_cards_overview`,
 `pay_card_bill`, `settle_due_card_invoices`, `get_card_invoices`,
+`get_open_card_purchases`,
 `create_card_purchase`, `delete_remaining_card_purchase_installments`,
 `get_future_commitments`, e **todas** as escritas de Contas Fixas
 (`ensure_fixed_bill_instances`, `create/update/delete_fixed_bill`,

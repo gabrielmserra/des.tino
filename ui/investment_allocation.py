@@ -12,7 +12,7 @@ from ui.disclaimer import make_disclaimer
 from ui.portfolio_export_ui import export_portfolio
 from utils.asset_classes import ASSET_CLASSES, ASSET_CLASS_LABELS, NAO_CLASSIFICADO
 from utils.allocation_strategy import aggregate_by_class, compare_allocation, diagnose
-from utils.helpers import format_currency, apply_app_icon
+from utils.helpers import format_currency, apply_app_icon, default_month
 
 _TONE_COLORS = {
     "red":   (T.RED, T.RED_DIM),
@@ -55,7 +55,7 @@ class InvestmentAllocationTab(ctk.CTkScrollableFrame):
                 months = db.get_months()
                 monthly_expenses = 0.0
                 if months:
-                    summary = db.get_month_summary(months[0]["id"])
+                    summary = db.get_month_summary(default_month(months)["id"])
                     monthly_expenses = float(summary.get("total_saidas") or 0.0)
                 targets = db.get_target_allocations(profile) if profile else []
             except Exception:

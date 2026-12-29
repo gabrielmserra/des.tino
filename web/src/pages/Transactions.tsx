@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDownWideNarrow, ArrowUpWideNarrow, Download, X } from 'lucide-react'
+import { ArrowDownWideNarrow, ArrowUpWideNarrow, ChevronDown, CreditCard, Download, X } from 'lucide-react'
 import { useMonths } from '../lib/month'
 import { useTxForm } from '../lib/txform'
-import { fetchTransactions, fetchCardsBasic, fetchDebitCardsBasic, fetchBenefitsBasic } from '../lib/api'
+import { fetchTransactions, fetchOpenCardPurchases, fetchCardsBasic, fetchDebitCardsBasic, fetchBenefitsBasic } from '../lib/api'
 import { Skeleton } from '../components/Skeleton'
 import { formatCurrency, formatDate } from '../lib/format'
 import { CATEGORIES, PAYMENT_METHODS } from '../lib/constants'
@@ -59,6 +59,81 @@ function origemTag(
   }
   if (t.payment_method) return PAYMENT_METHODS[t.payment_method] ?? t.payment_method
   return null
+}
+
+// Compras no cartão de meses anteriores cuja fatura ainda não foi paga.
+// Só leitura e fora dos totais: cada compra conta uma vez, no mês em que
+// foi feita. Some quando a fatura é paga ou vence.
+function OpenBillBlock({ monthId, cards }: { monthId: number; cards: CardBasic[] }) {
+  const [open, setOpen] = useState(false)
+  // Prefixo 'transactions' de propósito: as mutações que mexem em
+  // lançamentos/faturas já invalidam essa chave.
+  const { data, isError } = useQuery({
+    queryKey: ['transactions', 'openCard', monthId],
+    queryFn: () => fetchOpenCardPurchases(monthId),
+  })
+
+  if (isError) {
+    return (
+      <p className="mb-4 text-xs" style={{ color: 'var(--muted)' }}>
+        Não foi possível carregar a fatura em aberto.
+      </p>
+    )
+  }
+  if (!data || data.length === 0) return null
+
+  const total = data.reduce((sum, t) => sum + Number(t.amount), 0)
+  return (
+    <section
+      className="mb-4 rounded-xl border"
+      style={{ background: 'var(--card)', borderColor: 'var(--border)' }}
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2.5 p-3 text-left"
+      >
+        <CreditCard size={18} strokeWidth={2} className="shrink-0" style={{ color: 'var(--muted)' }} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-semibold">Fatura em aberto</span>
+          <span className="block text-xs" style={{ color: 'var(--muted)' }}>
+            {data.length} {data.length === 1 ? 'compra' : 'compras'} de meses anteriores
+          </span>
+        </span>
+        <span className="shrink-0 text-sm font-bold">{formatCurrency(total)}</span>
+        <ChevronDown
+          size={16}
+          strokeWidth={2}
+          className={`shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
+          style={{ color: 'var(--muted)' }}
+        />
+      </button>
+      {open && (
+        <div className="border-t px-3 pb-3" style={{ borderColor: 'var(--border)' }}>
+          <p className="py-2 text-xs" style={{ color: 'var(--muted)' }}>
+            Já contadas no mês da compra, não somam neste mês.
+          </p>
+          <ul className="flex flex-col gap-2">
+            {data.map((t) => (
+              <li key={t.id} className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="break-words text-sm">{txDisplayDesc(t)}</p>
+                  <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                    {cards.find((c) => c.id === t.card_id)?.name ?? 'Cartão'}
+                    {t.payment_date && ` · ${formatDate(t.payment_date)}`}
+                  </p>
+                </div>
+                <span className="shrink-0 text-sm font-semibold" style={{ color: 'var(--muted)' }}>
+                  {formatCurrency(Number(t.amount))}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  )
 }
 
 export function Transactions() {
@@ -285,6 +360,10 @@ export function Transactions() {
           </button>
         )}
       </div>
+
+      {selectedId != null && filter !== 'entradas' && (
+        <OpenBillBlock key={selectedId} monthId={selectedId} cards={cardsQ.data ?? []} />
+      )}
 
       {isLoading ? (
         <div className="flex flex-col gap-2">

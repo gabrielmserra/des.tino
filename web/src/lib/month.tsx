@@ -7,6 +7,7 @@ import {
 } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { fetchMonths } from './api'
+import { defaultMonth } from './format'
 import type { Month } from './types'
 
 type MonthContextValue = {
@@ -26,10 +27,10 @@ export function MonthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     // Também se auto-corrige se o mês selecionado foi excluído (deixou de
-    // existir na lista) — cai pro primeiro mês restante automaticamente.
+    // existir na lista) — cai pro mês atual (ou o mais próximo) automaticamente.
     const stillExists = selectedId != null && months.some((m) => m.id === selectedId)
     if (!stillExists && months.length > 0) {
-      setSelectedId(months[0].id)
+      setSelectedId(defaultMonth(months)?.id ?? null)
     }
   }, [months, selectedId])
 

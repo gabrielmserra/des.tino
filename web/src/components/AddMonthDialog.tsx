@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { MONTHS_PT } from '../lib/format'
+import { MONTHS_PT, defaultMonth } from '../lib/format'
 import { createMonth, autoGeneratePlan } from '../lib/api'
 import type { Month } from '../lib/types'
 
@@ -21,16 +21,23 @@ function Sheet({ children, onClose }: { children: React.ReactNode; onClose: () =
   )
 }
 
-// Sugere o mês seguinte ao mais recente já cadastrado (ou o mês atual, se não houver nenhum)
+// Sugere o primeiro mês ainda não cadastrado depois do atual (ou o próprio mês atual, se não houver nenhum)
 function suggestNext(months: Month[]): { year: number; month: number } {
-  if (months.length === 0) {
+  const base = defaultMonth(months)
+  if (!base) {
     const now = new Date()
     return { year: now.getFullYear(), month: now.getMonth() + 1 }
   }
-  const latest = months[0] // já vem ordenado desc por year, month
-  return latest.month === 12
-    ? { year: latest.year + 1, month: 1 }
-    : { year: latest.year, month: latest.month + 1 }
+  let { year, month } = base
+  do {
+    if (month === 12) {
+      year += 1
+      month = 1
+    } else {
+      month += 1
+    }
+  } while (months.some((m) => m.year === year && m.month === month))
+  return { year, month }
 }
 
 type Props = {

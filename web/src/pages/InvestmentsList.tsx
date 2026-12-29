@@ -13,7 +13,7 @@ import {
   deleteInvestment,
 } from '../lib/api'
 import { calcInvestmentBalance } from '../lib/investmentBalance'
-import { formatCurrency } from '../lib/format'
+import { defaultMonth, formatCurrency } from '../lib/format'
 import { INVESTMENT_CATEGORIES } from '../lib/constants'
 import { Skeleton } from '../components/Skeleton'
 import {
@@ -60,7 +60,7 @@ export function InvestmentsList() {
   const [name, setName] = useState('')
   const [category, setCategory] = useState(INVESTMENT_CATEGORIES[0])
   const [amount, setAmount] = useState('')
-  const [monthId, setMonthId] = useState<number | null>(months[0]?.id ?? null)
+  const [monthId, setMonthId] = useState<number | null>(defaultMonth(months)?.id ?? null)
   const [note, setNote] = useState('')
   const [createError, setCreateError] = useState('')
   const [creating, setCreating] = useState(false)

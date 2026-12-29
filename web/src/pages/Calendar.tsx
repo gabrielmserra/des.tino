@@ -311,6 +311,7 @@ export function Calendar() {
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['calendarEvents'] })
     qc.invalidateQueries({ queryKey: ['livreParaGastar'] })
+    qc.invalidateQueries({ queryKey: ['transactions'] })
   }
 
   return (

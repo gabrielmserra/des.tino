@@ -356,6 +356,14 @@ export async function payCardBill(cardId: number, monthId: number): Promise<numb
   return Number(data ?? 0)
 }
 
+// Compras no cartão de meses anteriores ainda não faturadas (migração 057).
+// Só exibição: não entra em nenhum total do mês.
+export async function fetchOpenCardPurchases(monthId: number): Promise<Transaction[]> {
+  const { data, error } = await supabase.rpc('get_open_card_purchases', { p_month_id: monthId })
+  if (error) throw error
+  return (data ?? []) as Transaction[]
+}
+
 export async function fetchCardInvoices(cardId: number): Promise<CardInvoice[]> {
   const { data, error } = await supabase.rpc('get_card_invoices', { p_card_id: cardId })
   if (error) throw error

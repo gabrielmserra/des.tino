@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { INVESTMENT_CATEGORIES } from '../lib/constants'
 import { ASSET_CLASSES, ASSET_CLASS_LABELS, type AssetClass } from '../lib/assetClasses'
+import { defaultMonth } from '../lib/format'
 import type { Month } from '../lib/types'
 
 function parseAmount(raw: string): number {
@@ -39,7 +40,7 @@ type MovementProps = {
 }
 
 export function MovementDialog({ mode, investmentName, months, onClose, onConfirm }: MovementProps) {
-  const [monthId, setMonthId] = useState<number | null>(months[0]?.id ?? null)
+  const [monthId, setMonthId] = useState<number | null>(defaultMonth(months)?.id ?? null)
   const [value, setValue] = useState('')
   const [note, setNote] = useState('')
   const [error, setError] = useState('')

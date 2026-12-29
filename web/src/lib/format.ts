@@ -3,6 +3,19 @@ export const MONTHS_PT = [
   'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro',
 ]
 
+/** Mês em que as telas abrem: o atual; se não existir, o mais recente já
+ * começado; se só houver meses futuros, o primeiro da lista. Meses futuros
+ * existem por causa das parcelas de cartão, por isso months[0] não serve.
+ * `months` vem do mais recente ao mais antigo. Manter em sincronia com
+ * utils/helpers.py:default_month. */
+export function defaultMonth<T extends { year: number; month: number }>(
+  months: T[],
+  today = new Date(),
+): T | undefined {
+  const now = today.getFullYear() * 12 + today.getMonth() + 1
+  return months.find((m) => m.year * 12 + m.month <= now) ?? months[0]
+}
+
 export function formatCurrency(value: number): string {
   const v = Number(value) || 0
   const s = Math.abs(v).toLocaleString('pt-BR', {

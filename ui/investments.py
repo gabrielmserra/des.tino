@@ -6,7 +6,7 @@ from typing import Optional, Callable
 import database as db
 import ui.theme as T
 from ui.theme import F
-from utils.helpers import INVESTMENT_CATEGORIES, format_currency, apply_app_icon
+from utils.helpers import INVESTMENT_CATEGORIES, format_currency, apply_app_icon, default_month
 from utils.asset_classes import ASSET_CLASSES, ASSET_CLASS_LABELS
 
 
@@ -154,7 +154,7 @@ class InvestmentsTab(ctk.CTkScrollableFrame):
         month_names = [m["name"] for m in months]
         self._month_combo.configure(values=month_names or ["—"])
         if month_names and not self._month_var.get():
-            self._month_var.set(month_names[0])
+            self._month_var.set(default_month(months)["name"])
 
         self._filter_combo.configure(values=["Todos os períodos"] + month_names)
         self._render_list()
@@ -560,7 +560,7 @@ class _MovementDialog(ctk.CTkToplevel):
         fields.grid_columnconfigure(0, weight=1)
 
         month_names = [m["name"] for m in self._months]
-        self._month_var = ctk.StringVar(value=month_names[0] if month_names else "")
+        self._month_var = ctk.StringVar(value=default_month(self._months)["name"] if month_names else "")
         ctk.CTkLabel(fields, text="Período", font=F(11),
                      text_color=T.MUTED, anchor="w").grid(
             row=0, column=0, sticky="w", pady=(0, 2))
