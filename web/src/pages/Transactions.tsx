@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDownWideNarrow, ArrowUpWideNarrow, ChevronDown, CreditCard, Download, X } from 'lucide-react'
+import { ArrowDownWideNarrow, ArrowUpWideNarrow, ChevronDown, CreditCard, Download, Search, X } from 'lucide-react'
 import { useMonths } from '../lib/month'
 import { useTxForm } from '../lib/txform'
-import { fetchTransactions, fetchOpenCardPurchases, fetchCardsBasic, fetchDebitCardsBasic, fetchBenefitsBasic } from '../lib/api'
+import { fetchTransactions, searchTransactions, fetchOpenCardPurchases, fetchCardsBasic, fetchDebitCardsBasic, fetchBenefitsBasic } from '../lib/api'
 import { Skeleton } from '../components/Skeleton'
 import { formatCurrency, formatDate } from '../lib/format'
 import { CATEGORIES, PAYMENT_METHODS } from '../lib/constants'
@@ -19,6 +19,8 @@ const IS_INCOME: Record<TxType, boolean> = {
 type Filter = 'todos' | 'entradas' | 'saidas'
 type SortOrder = 'recentes' | 'antigos'
 type DateFilterMode = 'todas' | 'periodo' | 'dia'
+
+const MIN_SEARCH = 2
 
 // Data real do pagamento — não a ordem de importação/criação no banco.
 function txDate(t: Transaction): string {
@@ -137,7 +139,7 @@ function OpenBillBlock({ monthId, cards }: { monthId: number; cards: CardBasic[]
 }
 
 export function Transactions() {
-  const { selectedId, selected } = useMonths()
+  const { months, selectedId, selected } = useMonths()
   const { openEdit } = useTxForm()
   const [filter, setFilter] = useState<Filter>('todos')
   const [sortOrder, setSortOrder] = useState<SortOrder>('recentes')
@@ -150,6 +152,16 @@ export function Transactions() {
   const [dateSingle, setDateSingle] = useState<string>('')
   const [exporting, setExporting] = useState(false)
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set())
+
+  // A busca vale pra todos os meses; os filtros abaixo continuam funcionando
+  // sobre o resultado.
+  const [searchText, setSearchText] = useState('')
+  const [query, setQuery] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => setQuery(searchText.trim()), 300)
+    return () => clearTimeout(t)
+  }, [searchText])
+  const searching = searchText.trim().length >= MIN_SEARCH
 
   const toggleExpanded = (id: number) =>
     setExpandedIds((prev) => {
@@ -168,7 +180,17 @@ export function Transactions() {
   const debitCardsQ = useQuery({ queryKey: ['debitCardsBasic'], queryFn: fetchDebitCardsBasic })
   const benefitsQ = useQuery({ queryKey: ['benefitsBasic'], queryFn: fetchBenefitsBasic })
 
-  const all = data ?? []
+  const searchQ = useQuery({
+    queryKey: ['transactions', 'search', query],
+    queryFn: () => searchTransactions(query),
+    enabled: searching && query.length >= MIN_SEARCH,
+  })
+  const monthNames = new Map(months.map((m) => [m.id, m.name]))
+
+  const monthTxs = data ?? []
+  const all = searching ? (searchQ.data ?? []) : monthTxs
+  // Entre digitar e a busca responder, ainda não há resultado pra este texto.
+  const loadingList = searching ? searchQ.isPending || query !== searchText.trim() : isLoading
   const hasActiveFilters =
     filter !== 'todos' || categoryFilter !== '' || methodFilter !== '' || cardFilter !== '' || dateFilterMode !== 'todas'
   const txs = all
@@ -194,13 +216,17 @@ export function Transactions() {
       return sortOrder === 'recentes' ? (da < db_ ? 1 : da > db_ ? -1 : 0) : da < db_ ? -1 : da > db_ ? 1 : 0
     })
 
+  const real = txs.filter((t) => !t.is_expectation)
+  const sumOf = (income: boolean) =>
+    real.filter((t) => IS_INCOME[t.type] === income).reduce((s, t) => s + Number(t.amount), 0)
+
   const handleExport = async () => {
-    if (exporting || all.length === 0) return
+    if (exporting || monthTxs.length === 0) return
     setExporting(true)
     try {
       // Carregado sob demanda: exceljs é pesado (~1MB), só baixa quem exporta.
       const { exportMonthXlsx } = await import('../lib/exportXlsx')
-      await exportMonthXlsx(selected?.name ?? 'lancamentos', all)
+      await exportMonthXlsx(selected?.name ?? 'lancamentos', monthTxs)
     } finally {
       setExporting(false)
     }
@@ -226,7 +252,7 @@ export function Transactions() {
         <h1 className="text-2xl font-bold">Lançamentos</h1>
         <button
           onClick={handleExport}
-          disabled={exporting || all.length === 0}
+          disabled={exporting || monthTxs.length === 0}
           className="flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-50"
           style={{ borderColor: 'var(--border-l)', color: 'var(--text)', background: 'var(--card)' }}
         >
@@ -235,8 +261,34 @@ export function Transactions() {
         </button>
       </div>
       <p className="mb-4 text-xs" style={{ color: 'var(--muted)' }}>
-        {selected?.name}
+        {searching ? 'Todos os meses' : selected?.name}
       </p>
+
+      <div
+        className="mb-3 flex items-center gap-2 rounded-lg border px-3"
+        style={{ background: 'var(--card2)', borderColor: 'var(--border-l)' }}
+      >
+        <Search size={16} strokeWidth={2} className="shrink-0" style={{ color: 'var(--muted)' }} />
+        <input
+          value={searchText}
+          onChange={(e) => setSearchText(e.target.value)}
+          placeholder="Buscar em todos os meses"
+          aria-label="Buscar lançamentos em todos os meses"
+          className="min-w-0 flex-1 bg-transparent py-2.5 text-base outline-none sm:text-sm"
+          style={{ color: 'var(--text)' }}
+        />
+        {searchText && (
+          <button
+            type="button"
+            onClick={() => setSearchText('')}
+            aria-label="Limpar busca"
+            className="shrink-0 p-1"
+            style={{ color: 'var(--muted)' }}
+          >
+            <X size={16} strokeWidth={2} />
+          </button>
+        )}
+      </div>
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex gap-2">
@@ -361,19 +413,32 @@ export function Transactions() {
         )}
       </div>
 
-      {selectedId != null && filter !== 'entradas' && (
+      {searching && !loadingList && !searchQ.isError && txs.length > 0 && (
+        <p className="mb-3 text-sm" style={{ color: 'var(--muted)' }}>
+          {real.length} {real.length === 1 ? 'lançamento' : 'lançamentos'}
+          {sumOf(false) > 0 && <> · saídas <strong style={{ color: 'var(--red)' }}>{formatCurrency(sumOf(false))}</strong></>}
+          {sumOf(true) > 0 && <> · entradas <strong style={{ color: 'var(--primary)' }}>{formatCurrency(sumOf(true))}</strong></>}
+          {txs.length > real.length && ` · mais ${txs.length - real.length} previsto(s), fora da soma`}
+        </p>
+      )}
+
+      {!searching && selectedId != null && filter !== 'entradas' && (
         <OpenBillBlock key={selectedId} monthId={selectedId} cards={cardsQ.data ?? []} />
       )}
 
-      {isLoading ? (
+      {loadingList ? (
         <div className="flex flex-col gap-2">
           {Array.from({ length: 6 }).map((_, i) => (
             <Skeleton key={i} className="h-16 w-full rounded-xl" />
           ))}
         </div>
+      ) : searching && searchQ.isError ? (
+        <p className="py-8 text-center text-sm" style={{ color: 'var(--red)' }}>
+          Não foi possível buscar os lançamentos.
+        </p>
       ) : txs.length === 0 ? (
         <p className="py-8 text-center text-sm" style={{ color: 'var(--muted)' }}>
-          Nenhum lançamento neste filtro.
+          {searching ? `Nenhum lançamento encontrado com "${searchText.trim()}".` : 'Nenhum lançamento neste filtro.'}
         </p>
       ) : (
         <ul className="flex flex-col gap-2">
@@ -403,6 +468,11 @@ export function Transactions() {
                     <span className="text-xs" style={{ color: 'var(--muted)' }}>
                       {t.category || 'Outros'}
                     </span>
+                    {searching && (
+                      <span className="text-xs" style={{ color: 'var(--muted)' }}>
+                        · {monthNames.get(t.month_id)}
+                      </span>
+                    )}
                     {t.is_expectation && (
                       <span
                         className="rounded px-1.5 py-0.5 text-[10px] font-bold"

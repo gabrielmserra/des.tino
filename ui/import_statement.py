@@ -14,6 +14,7 @@ from ui.theme import F
 from utils.helpers import CATEGORIES, PAYMENT_METHODS, format_currency, format_date_br
 from parsers.base import NormalizedRow
 from parsers.registry import detect_parser
+from utils.import_rules import find_rule
 
 _METHOD_LABELS = list(PAYMENT_METHODS.values())
 _LABEL_TO_METHOD_KEY = {v: k for k, v in PAYMENT_METHODS.items()}
@@ -34,6 +35,36 @@ class _Candidate:
         # sugestão — o usuário confirma em settle_var). Ver utils/pending_match.py.
         self.pending:     Optional[dict] = None
         self.settle_var:  Optional[ctk.BooleanVar] = None
+        # Categoria sem nenhuma regra, e a última escolhida pelo app: se
+        # cat_var ainda é igual a auto_cat, o usuário não mexeu e uma regra
+        # nova pode trocá-la.
+        self.base_cat:    str = ("Receita" if row.direction == "entrada" and not row.is_investment_like
+                                 else row.suggested_category)
+        self.auto_cat:    str = self.base_cat
+        self.rule_label:  str = ""
+        self.info_lbl:    Optional[ctk.CTkLabel] = None
+        self.info_text:   str = ""
+
+    def apply_rules(self, rules: List[dict]) -> None:
+        """Regras do usuário valem só pra saídas; aporte/resgate mantém
+        Investimentos."""
+        if self.row.direction != "saida" or self.row.is_investment_like:
+            return
+        rule      = find_rule(rules, self.row.description, self.row.amount)
+        untouched = self.cat_var is None or self.cat_var.get() == self.auto_cat
+        self.auto_cat   = rule["category"] if rule else self.base_cat
+        self.rule_label = rule["keywords"] if rule else ""
+        if self.cat_var is not None and untouched:
+            self.cat_var.set(self.auto_cat)
+        self.update_info()
+
+    def update_info(self) -> None:
+        if self.info_lbl is None:
+            return
+        text = self.info_text
+        if self.rule_label and self.cat_var.get() == self.auto_cat:
+            text += f"  •  regra: {self.rule_label}"
+        self.info_lbl.configure(text=text)
 
     @property
     def is_credit_card_charge(self) -> bool:
@@ -81,6 +112,13 @@ class ImportTab(ctk.CTkFrame):
             pick_inner, text="Nenhum arquivo selecionado.",
             font=F(12), text_color=T.MUTED, anchor="w")
         self._file_lbl.pack(side="left", padx=(12, 0))
+        ctk.CTkButton(
+            pick_inner, text="Regras de categoria", command=self._open_rules,
+            height=38, width=160, corner_radius=8,
+            fg_color=T.CARD2, hover_color=T.BORDER_L,
+            border_width=1, border_color=T.BORDER_L,
+            text_color=T.TEXT, font=F(12, "bold"),
+        ).pack(side="right")
 
         # Só aparece quando o arquivo importado é uma fatura de cartão de
         # crédito (todas as linhas precisam de um cartão vinculado).
@@ -134,6 +172,15 @@ class ImportTab(ctk.CTkFrame):
         self._rows_list.grid_columnconfigure(0, weight=1)
 
     # ------------------------------------------------------------------
+    def _open_rules(self) -> None:
+        from ui.import_rules_dialog import ImportRulesDialog
+        ImportRulesDialog(self.winfo_toplevel(), on_change=self._reapply_rules)
+
+    def _reapply_rules(self, rules: List[dict]) -> None:
+        for cand in self._candidates:
+            cand.apply_rules(rules)
+
+    # ------------------------------------------------------------------
     def _pick_file(self) -> None:
         path = filedialog.askopenfilename(
             title="Selecionar extrato",
@@ -165,7 +212,15 @@ class ImportTab(ctk.CTkFrame):
                         "Nenhum lançamento encontrado nesse arquivo."))
                     return
                 cards = db.get_cards() if any(r.is_credit_card_charge for r in rows) else []
-                self.after(0, lambda: self._load_candidates(rows, cards))
+                # Falha nas regras não bloqueia a importação, só avisa.
+                try:
+                    rules = db.get_import_rules()
+                except Exception:
+                    rules = []
+                    self.after(0, lambda: self._show_error(
+                        "Não foi possível carregar suas regras de categoria. "
+                        "Confira as categorias antes de confirmar."))
+                self.after(0, lambda: self._load_candidates(rows, cards, rules))
             except Exception as e:
                 msg = str(e)[:200]
                 self.after(0, lambda: self._show_error(f"Erro ao ler o arquivo: {msg}"))
@@ -181,7 +236,8 @@ class ImportTab(ctk.CTkFrame):
         self._status_lbl.configure(text=f"⚠  {msg}")
 
     # ------------------------------------------------------------------
-    def _load_candidates(self, rows: List[NormalizedRow], cards: Optional[List[dict]] = None) -> None:
+    def _load_candidates(self, rows: List[NormalizedRow], cards: Optional[List[dict]] = None,
+                         rules: Optional[List[dict]] = None) -> None:
         from utils.helpers import month_name_from_num, billing_month
 
         needs_card = any(r.is_credit_card_charge for r in rows)
@@ -225,6 +281,7 @@ class ImportTab(ctk.CTkFrame):
             name  = month_name_from_num(by_month, by_year)
             month = existing_months.get(name)
             cand  = _Candidate(r)
+            cand.apply_rules(rules or [])
             cand.month_id   = month["id"] if month else None
             cand.month_name = name
 
@@ -281,9 +338,9 @@ class ImportTab(ctk.CTkFrame):
         if r.is_investment_like:
             info_bits.append("💡 parece ser investimento (aporte/resgate)")
         info_color = T.GOLD if (cand.dup_label or r.is_investment_like) else T.MUTED
-        ctk.CTkLabel(
-            row, text="  •  ".join(info_bits), font=F(11), text_color=info_color, anchor="w",
-        ).grid(row=1, column=1, sticky="ew", padx=(0, 8), pady=(0, 8))
+        cand.info_text = "  •  ".join(info_bits)
+        cand.info_lbl  = ctk.CTkLabel(row, text="", font=F(11), text_color=info_color, anchor="w")
+        cand.info_lbl.grid(row=1, column=1, sticky="ew", padx=(0, 8), pady=(0, 8))
 
         if cand.pending:
             p = cand.pending
@@ -299,13 +356,11 @@ class ImportTab(ctk.CTkFrame):
                 checkbox_width=16, checkbox_height=16,
             ).grid(row=2, column=1, sticky="w", padx=(0, 8), pady=(0, 8))
 
-        if r.direction == "entrada" and not r.is_investment_like:
-            default_cat = "Receita"
-        else:
-            default_cat = r.suggested_category
-        cand.cat_var = ctk.StringVar(value=default_cat)
+        cand.cat_var = ctk.StringVar(value=cand.auto_cat)
+        cand.update_info()
         ctk.CTkComboBox(
             row, values=sorted(set(CATEGORIES + ["Investimentos", "Receita"])), variable=cand.cat_var,
+            command=lambda _=None: cand.update_info(),
             width=150, fg_color=T.CARD, border_color=T.BORDER_L, text_color=T.TEXT,
             button_color=T.BORDER_L, dropdown_fg_color=T.CARD, dropdown_text_color=T.TEXT,
             corner_radius=6,

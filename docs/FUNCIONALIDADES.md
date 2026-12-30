@@ -78,6 +78,15 @@ Para cada lançamento:
 - **[Ambas]** Filtro por forma de pagamento — quando "Crédito" é escolhido,
   aparece um subfiltro pra restringir a um cartão específico ("Todos" ou
   o nome de cada cartão cadastrado).
+- **[Ambas]** **Busca por palavras em todos os meses** (migração 058) — no
+  campo de busca de Lançamentos (site) ou no botão "Buscar" ao lado de
+  Exportar Excel (desktop). Todas as palavras precisam aparecer, em
+  qualquer ordem, sem diferenciar acento nem maiúscula; procura também na
+  descrição original do extrato, então acha lançamentos renomeados. Mostra
+  a quantidade e a soma de saídas e entradas (previstos aparecem, mas ficam
+  fora da soma). **[Web]** os filtros da tela valem sobre o resultado e
+  tocar num lançamento abre a edição. **[Desktop]** "Abrir mês" leva ao mês
+  e à aba do lançamento; a lista mostra até 150 itens, a soma usa todos.
 - **[Ambas]** Percentual de cartão de crédito por lançamento (ver
   [Cartões](#4-cartões-débito-crédito-e-benefícios)).
 - **[Ambas]** Trocar o **tipo** do lançamento (ex.: Entrada Variável →
@@ -658,6 +667,28 @@ dívidas) e mostra até 3 cartões, sempre nesta ordem de prioridade:
   curtas de risco (ex.: "IFD", abreviação comum de iFood em lançamentos de
   cartão) só contam quando aparecem como palavra isolada, não coladas em
   outra palavra — evita categorizar errado por coincidência de letras.
+  Essa lista vale pra todas as contas e só tem termos genéricos e redes
+  conhecidas; estabelecimentos específicos ficam nas regras de cada usuário
+  (abaixo).
+- **[Ambas]** **Regras de categoria do usuário** (migração 058), na tela de
+  importação: "se o nome contém X" e, opcionalmente, "e o valor é Y", usar
+  a categoria Z (ex.: `FULANO` + `100,00` → Assinaturas). Têm
+  prioridade sobre as palavras-chave do app.
+  - `*` separa trechos que precisam aparecer nessa ordem (`PIX*FULANO`); nas
+    pontas é ignorado (`*IFD*` = `IFD`). Acento e maiúscula não importam.
+  - Se mais de uma servir, vence a que tem valor, depois a de texto mais
+    longo, depois a mais nova. Salvar de novo as mesmas condições atualiza
+    a regra que já existe; "Editar" muda qualquer campo.
+  - **Grupos**: cada regra pode ficar num grupo criado pelo usuário (escolhe
+    um existente ou digita um nome novo). É só organização da lista, não
+    muda qual regra vence. As sem grupo ficam em "Sem grupo".
+  - O grupo **"Padrão"** mostra, por categoria, os termos que já vêm no app.
+    É igual pra todas as contas, só de leitura, e começa fechado.
+  - Valem só para **saídas**; aporte/resgate continua em Investimentos.
+    Não mudam lançamentos já importados nem o atalho de voz.
+  - Criar ou excluir uma regra com um extrato já aberto atualiza as linhas
+    na hora, menos as que o usuário já editou. A linha mostra qual regra
+    foi usada.
 - **[Ambas]** Reconhecimento automático de accents/acentos e caixa (ex.:
   "café", "CAFE", "Café" tratados igual).
 - **[Ambas]** Detecção de possíveis duplicatas antes de confirmar a
@@ -797,7 +828,7 @@ marcação. Todas são `SECURITY INVOKER` (padrão do Postgres) — a RLS do
 usuário que chamou continua valendo dentro da função.
 
 O schema é versionado como uma sequência de migrações SQL em
-`docs/migrations/001_*.sql` a `057_*.sql` (uma por mudança, nunca
+`docs/migrations/001_*.sql` a `058_*.sql` (uma por mudança, nunca
 editadas depois de escritas), cada uma rodada manualmente pelo usuário no
 SQL Editor do Supabase. Convenção importante: `create or replace
 function` só troca a implementação se a lista de tipos de parâmetro for
@@ -852,6 +883,11 @@ não são apagadas nem movidas, só ganham esse vínculo extra.
 real no cartão. `id, user_id, card_id, description, category,
 total_amount, installment_count, created_at`. Cada parcela é uma linha
 normal em `transactions` com `card_purchase_id` apontando pra cá.
+
+**`import_rules`** (migração 058) — regras de categoria da importação.
+`id, user_id, keywords, amount (null = qualquer valor), category,
+group_name (null = sem grupo), created_at`. O grupo "Padrão" não fica aqui:
+vem das palavras-chave do código.
 
 **`debit_cards`** (migração 009, exclusivo web) — `id, user_id, name,
 color, created_at`. Tabela separada de `credit_cards` de propósito: cartão
@@ -1009,6 +1045,7 @@ recente) é listada.
 | `get_cards_overview` | month_id | Por cartão: gasto no ciclo aberto ou fatura fechada pendente (o que existir), pago, em aberto, disponível, dias até fechar/vencer, `cycle_open`. `cycle_open` é `true` quando não há fatura fechada pendente (não usa mais conta de calendário — migração 039). |
 | `pay_card_bill` | card_id, month_id | Cria uma linha em `card_invoices` com o total da fatura fechada e marca (`invoice_id`) as transações correspondentes — nunca apaga lançamentos. |
 | `settle_due_card_invoices` | — | Quita automaticamente (auto_settled=true) qualquer fatura fechada cujo vencimento já passou sem pagamento manual; chamada uma vez por sessão. |
+| `search_transactions` (058) | query, limit, offset | Lançamentos do usuário, em todos os meses, cuja descrição ou `import_raw` contém todas as palavras. Paginada (a API devolve no máximo 1000 linhas). Usa o helper `_search_norm` (maiúsculas, sem acento). |
 | `get_open_card_purchases` (057) | month_id | Compras reais no cartão de meses anteriores ao informado ainda sem fatura (`invoice_id` nulo). Alimenta o bloco "Fatura em aberto"; ignora compras sem `payment_date`. |
 | `get_card_invoices` | card_id | Histórico de faturas do cartão (mais recente primeiro). |
 | `create_card_purchase` | card_id, description, category, installments (jsonb) | Cria `card_purchases` + uma transação por parcela (parcela do mês corrente é gasto real; futuras entram como previstas). |
@@ -1121,7 +1158,7 @@ update/delete()`, com a regra de negócio em Python — só uma parte vira
 chamada de RPC (delegando pra mesma função SQL que o web usa, quando a
 lógica precisa ficar idêntica nos dois): `get_cards_overview`,
 `pay_card_bill`, `settle_due_card_invoices`, `get_card_invoices`,
-`get_open_card_purchases`,
+`get_open_card_purchases`, `search_transactions`,
 `create_card_purchase`, `delete_remaining_card_purchase_installments`,
 `get_future_commitments`, e **todas** as escritas de Contas Fixas
 (`ensure_fixed_bill_instances`, `create/update/delete_fixed_bill`,

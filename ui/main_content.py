@@ -18,11 +18,13 @@ _TABS = ([("dashboard", "Dashboard"), ("planejamento", "Planejamento")]
 
 class MainContent(ctk.CTkFrame):
     def __init__(self, parent, month_id: int, month_name: str,
-                 on_investments: Optional[Callable] = None):
+                 on_investments: Optional[Callable] = None,
+                 on_open_tx: Optional[Callable] = None):
         super().__init__(parent, corner_radius=0, fg_color=T.BG)
         self.month_id        = month_id
         self.month_name      = month_name
         self._on_investments = on_investments
+        self._on_open_tx     = on_open_tx   # (month_id, tx_type) — resultado da busca
 
         self.grid_rowconfigure(2, weight=1)
         self.grid_columnconfigure(0, weight=1)
@@ -59,13 +61,22 @@ class MainContent(ctk.CTkFrame):
         self._schedule_date_tick()
 
         ctk.CTkButton(
+            header, text="🔍  Buscar",
+            command=self._open_search,
+            height=36, width=110, corner_radius=9,
+            fg_color=T.CARD, hover_color=T.CARD2,
+            border_width=1, border_color=T.BORDER_L,
+            text_color=T.TEXT, font=F(13, "bold"),
+        ).grid(row=0, column=1, sticky="e", padx=(0, 8))
+
+        ctk.CTkButton(
             header, text="↓  Exportar Excel",
             command=self._export_xlsx,
             height=36, width=150, corner_radius=9,
             fg_color=T.CARD, hover_color=T.CARD2,
             border_width=1, border_color=T.BORDER_L,
             text_color=T.TEXT, font=F(13, "bold"),
-        ).grid(row=0, column=1, sticky="e")
+        ).grid(row=0, column=2, sticky="e")
 
         # ── Tab bar (colunas de largura igual, sem scroll) ────────────
         tab_bar = ctk.CTkFrame(
@@ -176,6 +187,10 @@ class MainContent(ctk.CTkFrame):
         """Uma ação no dashboard (ex: pagar fatura) alterou lançamentos —
         marca as demais abas para recarregar quando o usuário navegar até elas."""
         self._stale_tabs.update(t for t in self._frames if t != "dashboard")
+
+    def _open_search(self) -> None:
+        from ui.search_dialog import SearchDialog
+        SearchDialog(self.winfo_toplevel(), on_open=self._on_open_tx or (lambda *_: None))
 
     def _export_xlsx(self) -> None:
         filename = self.month_name.replace(" ", "_") + ".xlsx"

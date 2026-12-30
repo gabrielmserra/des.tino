@@ -39,6 +39,7 @@ import type {
   DashboardCardEntry,
   CardPurchaseInstallmentInput,
   FutureCommitment,
+  ImportRule,
 } from './types'
 
 export async function fetchMonths(): Promise<Month[]> {
@@ -1381,6 +1382,43 @@ export async function importTransactionsBulk(rows: ImportRow[]): Promise<number[
   const { data, error } = await supabase.rpc('import_transactions_bulk', { p_rows: rows })
   if (error) throw error
   return (data ?? []) as number[]
+}
+
+export async function fetchImportRules(): Promise<ImportRule[]> {
+  const { data, error } = await supabase
+    .from('import_rules')
+    .select('id, keywords, amount, category, group_name')
+    .order('id', { ascending: false })
+  if (error) throw error
+  return (data ?? []).map((r) => ({ ...r, amount: r.amount == null ? null : Number(r.amount) }))
+}
+
+// Com id, atualiza a regra existente; sem id, cria.
+export async function saveImportRule(rule: Omit<ImportRule, 'id'>, id?: number): Promise<void> {
+  const table = supabase.from('import_rules')
+  const { error } = await (id == null ? table.insert(rule) : table.update(rule).eq('id', id))
+  if (error) throw error
+}
+
+export async function deleteImportRule(id: number): Promise<void> {
+  const { error } = await supabase.from('import_rules').delete().eq('id', id)
+  if (error) throw error
+}
+
+// Busca por palavras em todos os meses (migração 058). Pagina porque a API
+// devolve no máximo 1000 linhas por chamada.
+export async function searchTransactions(query: string): Promise<Transaction[]> {
+  const PAGE = 1000
+  const all: Transaction[] = []
+  for (;;) {
+    const { data, error } = await supabase.rpc('search_transactions', {
+      p_query: query, p_limit: PAGE, p_offset: all.length,
+    })
+    if (error) throw error
+    const page = (data ?? []) as Transaction[]
+    all.push(...page)
+    if (page.length < PAGE) return all
+  }
 }
 
 // Importação que casou uma linha com um PREVISTO (ex.: parcela de cartão

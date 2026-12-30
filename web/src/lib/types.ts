@@ -38,6 +38,15 @@ export type Transaction = {
   import_raw?: string | null
 }
 
+// Regra de categoria da importação (migração 058). amount null = vale pra qualquer valor.
+export type ImportRule = {
+  id: number
+  keywords: string
+  amount: number | null
+  category: string
+  group_name: string | null
+}
+
 export type MonthSummary = {
   entrada_fixa: number
   entrada_variavel: number

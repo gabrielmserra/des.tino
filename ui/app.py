@@ -144,6 +144,14 @@ class FinanceApp(ctk.CTkFrame):
                 self.after(0, lambda: self._render_month(month_id, month_name))
             threading.Thread(target=fetch, daemon=True).start()
 
+    def _open_transaction(self, month_id: int, tx_type: str) -> None:
+        """Resultado da busca: abre o mês e a aba do lançamento."""
+        month = next((m for m in db.get_months() if m["id"] == month_id), None)
+        if month is None:
+            return
+        self._main_content._switch_tab(tx_type)
+        self._select_month(month["id"], month["name"])
+
     def _render_month(self, month_id: int, month_name: str) -> None:
         if self._placeholder:
             self._placeholder.grid_forget()
@@ -166,6 +174,7 @@ class FinanceApp(ctk.CTkFrame):
                 self._main_content = MainContent(
                     self, month_id, month_name,
                     on_investments=self._show_investments,
+                    on_open_tx=self._open_transaction,
                 )
                 self._main_content.grid(row=0, column=1, sticky="nsew")
             except Exception:

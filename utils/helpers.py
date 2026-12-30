@@ -5,7 +5,7 @@ import calendar
 import datetime
 
 APP_NAME    = "des.tino"
-APP_VERSION = "4.7.7"
+APP_VERSION = "4.7.8"
 
 MONTHS_PT = [
     "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",

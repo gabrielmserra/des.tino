@@ -4,13 +4,15 @@ import { detectAndParse } from '../lib/parsers/registry'
 import type { NormalizedRow } from '../lib/parsers/types'
 import {
   ensureMonth, importTransactionsBulk, fetchMonths, fetchTransactions, fetchImportCutoffDay, fetchCardsBasic,
-  autoGeneratePlan, fetchCalendarEvents, markCalendarEventDone, absorbExpectation, type CalendarEvent,
+  autoGeneratePlan, fetchCalendarEvents, markCalendarEventDone, absorbExpectation, fetchImportRules, type CalendarEvent,
 } from '../lib/api'
 import { matchPendingToLines } from '../lib/pendingMatch'
 import { formatCurrency, formatDate, MONTHS_PT, billingMonth } from '../lib/format'
 import { CATEGORIES, PAYMENT_METHODS } from '../lib/constants'
 import { descriptionSimilarity } from '../lib/textSimilarity'
-import type { Transaction } from '../lib/types'
+import { findRule } from '../lib/importRules'
+import { ImportRules } from '../components/ImportRules'
+import type { ImportRule, Transaction } from '../lib/types'
 
 type Candidate = NormalizedRow & {
   include: boolean
@@ -18,6 +20,12 @@ type Candidate = NormalizedRow & {
   monthName: string
   dupLabel: string
   category: string
+  // Categoria sem nenhuma regra, e a última escolhida pelo app: se `category`
+  // ainda é igual a autoCategory, o usuário não mexeu e uma regra nova pode
+  // trocá-la.
+  baseCategory: string
+  autoCategory: string
+  ruleLabel: string
   paymentMethod: string
   description: string
   // Descrição exatamente como o parser leu, antes de qualquer edição do
@@ -28,6 +36,19 @@ type Candidate = NormalizedRow & {
   // sugestão — o usuário confirma em `settle`). Ver lib/pendingMatch.ts.
   pending: CalendarEvent | null
   settle: boolean
+}
+
+// Regras do usuário valem só pra saídas; aporte/resgate mantém Investimentos.
+function applyRules(c: Candidate, rules: ImportRule[]): Candidate {
+  if (c.direction !== 'saida' || c.isInvestmentLike) return c
+  const rule = findRule(rules, c.importRaw, c.amount)
+  const autoCategory = rule?.category ?? c.baseCategory
+  return {
+    ...c,
+    autoCategory,
+    ruleLabel: rule?.keywords ?? '',
+    category: c.category === c.autoCategory ? autoCategory : c.category,
+  }
 }
 
 const PENDING_SOURCE_LABEL: Record<string, string> = {
@@ -127,6 +148,13 @@ export function Import() {
   const loadCandidates = async (rows: NormalizedRow[]) => {
     const cutoffDay = await fetchImportCutoffDay()
     const months = await fetchMonths()
+    // Falha nas regras não bloqueia a importação, só avisa.
+    let rules: ImportRule[] = []
+    try {
+      rules = await qc.fetchQuery({ queryKey: ['importRules'], queryFn: fetchImportRules })
+    } catch {
+      setStatus('Não foi possível carregar suas regras de categoria. Confira as categorias antes de confirmar.')
+    }
     const byName = new Map(months.map((m) => [m.name, m]))
     const needed = Array.from(
       new Set(
@@ -175,7 +203,8 @@ export function Import() {
         if (!txCache.has(monthId)) txCache.set(monthId, await fetchTransactions(monthId))
         dupLabel = findDuplicate(r, txCache.get(monthId)!)
       }
-      cands.push({
+      const category = r.direction === 'entrada' && !r.isInvestmentLike ? 'Receita' : r.suggestedCategory
+      cands.push(applyRules({
         ...r,
         // Aporte/resgate também vem marcado por padrão — a importação só lê
         // entradas/saídas/saldo, nunca mexe na aba Investimentos por conta
@@ -184,13 +213,16 @@ export function Import() {
         monthId,
         monthName: name,
         dupLabel,
-        category: r.direction === 'entrada' && !r.isInvestmentLike ? 'Receita' : r.suggestedCategory,
+        category,
+        baseCategory: category,
+        autoCategory: category,
+        ruleLabel: '',
         paymentMethod: r.suggestedPaymentMethod,
         description: r.description,
         importRaw: r.description,
         pending: null,
         settle: false,
-      })
+      }, rules))
     }
     // Mais recente primeiro.
     cands.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
@@ -370,6 +402,8 @@ export function Import() {
         )}
       </div>
 
+      <ImportRules onChange={(rules) => setCandidates((prev) => prev.map((c) => applyRules(c, rules)))} />
+
       {candidates.length > 0 && (
         <>
           <div className="mb-3 flex items-center justify-between">
@@ -414,6 +448,7 @@ export function Import() {
                       {formatDate(c.date)} · {c.monthName} · {c.direction === 'entrada' ? '+' : '−'}{' '}
                       {formatCurrency(c.amount)}
                       {c.dupLabel && ` · ⚠ possível duplicata: ${c.dupLabel}`}
+                      {c.ruleLabel && c.category === c.autoCategory && ` · regra: ${c.ruleLabel}`}
                       {c.isInvestmentLike && ' · 💡 parece ser investimento (aporte/resgate)'}
                     </p>
                     {c.pending && (

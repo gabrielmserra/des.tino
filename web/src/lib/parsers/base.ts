@@ -1,5 +1,7 @@
 // Palavras-chave → categoria, aplicadas sobre a descrição em maiúsculas sem
 // acento. Best-effort — o usuário sempre pode ajustar na tela de revisão.
+// Valem pra TODOS os usuários: só termos genéricos e redes conhecidas.
+// Estabelecimento específico de alguém vira regra dele (import_rules).
 // Mantido em sincronia com parsers/base.py (desktop).
 // Pix/TED pra pessoa física (só o nome, sem palavra-chave de estabelecimento)
 // nunca vai ser categorizado automaticamente — não tem como saber o motivo
@@ -12,8 +14,8 @@ const CATEGORY_KEYWORDS: [string[], string][] = [
     'PIZZA', 'BURGER', 'BURGUER', 'ACOUGUE', 'MERCADO', 'SUPERMERCADO',
     'HORTIFRUTI', 'CULINARIA', 'GASTRONOMIA', 'DOCERIA', 'SORVETERIA',
     'CONVENIENCIA', 'EMPORIO', 'BISTRO', 'COZINHA', 'BOTECO', 'CERVEJARIA',
-    'ADEGA', 'TODESCHINI', 'BLUMENAUENSE', 'CASA LUCE', 'GRSA VOLVO',
-    'MASSAS', 'ESPETINHOS', 'ESPACO SOCCER', 'ESFIHA', 'ESFIRRA', 'TEMAKI',
+    'ADEGA',
+    'MASSAS', 'ESPETINHOS', 'ESFIHA', 'ESFIRRA', 'TEMAKI',
     'SUSHI', 'YAKISOBA', 'CHURRASCO', 'GRELHADOS', 'QUITANDA', 'ROTISSERIE',
     'FOOD TRUCK', 'FOODTRUCK', 'ACAI', 'ACAITERIA', 'CROCERIA', 'PARRILLA',
     'CANTINA', 'TRATTORIA', 'TRATORIA', 'CUISINE', 'CUISINA', 'CUCINA',
@@ -24,7 +26,7 @@ const CATEGORY_KEYWORDS: [string[], string][] = [
     'CREPERIA', 'HAMBURGUERIA', 'PASTELARIA', 'PASTEL', 'COXINHA',
     'SALGADERIA', 'CARREFOUR', 'ATACADAO', 'ASSAI', 'EXTRA', 'PAO DE ACUCAR',
     'DIA SUPERMERCADO', 'ANGELONI', 'GIASSI', 'BISTEK', 'KOCH', 'CONDOR',
-    'ZAFFARI', 'MUFFATO', 'FRIGORIFICO', 'AISH BALADI', 'LONATTO', 'WOK TO YOU'], 'Alimentação'],
+    'ZAFFARI', 'MUFFATO', 'FRIGORIFICO'], 'Alimentação'],
   [['UBER', '99APP', '99POP', 'POSTO', 'COMBUSTIVEL', 'GASOLINA', 'ETANOL',
     'AUTO POSTO', 'PETRO', 'ESTACIONAMENTO', 'PEDAGIO', 'METRO', 'ONIBUS', 'PARKING',
     'PASSAGEM', 'LOCADORA', 'OFICINA', 'AUTOPECAS', 'BORRACHARIA',
@@ -48,8 +50,7 @@ const CATEGORY_KEYWORDS: [string[], string][] = [
     'GAME PASS', 'PLAYSTATION PLUS', 'STEAM', 'KINDLE UNLIMITED', 'ADOBE',
     'CANVA', 'CHATGPT', 'OPENAI', 'NOTION', 'DROPBOX', 'ONEDRIVE'], 'Assinaturas'],
   [['CINEMA', 'INGRESSO', 'TEATRO', 'SHOW', 'BALADA', 'JOGO', 'GAMING',
-    'APOSTA', 'BET', 'BOLICHE', 'PARQUE', 'CLUBE', 'FESTA', 'EVENTO',
-    'RUINA', 'SHOPPING', 'BAR ', 'BEER', 'BOA PRACA', 'CARDOSOGARDEN', 'KARTODROMO', 'ESCAPE ROOM', 'ZOOLOGICO',
+    'APOSTA', 'BET', 'BOLICHE', 'PARQUE', 'CLUBE', 'FESTA', 'EVENTO', 'SHOPPING', 'BAR ', 'BEER', 'KARTODROMO', 'ESCAPE ROOM', 'ZOOLOGICO',
     'MUSEU', 'EXPOSICAO', 'FESTIVAL', 'CASA NOTURNA', 'PUB ', 'KARAOKE',
     'SINUCA', 'BILHAR', 'FLIPERAMA', 'SYMPLA', 'EVENTIM'], 'Lazer'],
   [['ALUGUEL', 'CONDOMINIO', 'IPTU', 'LUZ', 'ENERGIA', 'COPEL', 'SABESP',
@@ -88,6 +89,17 @@ const INVESTMENT_KEYWORDS = [
 const ISOLATED_KEYWORDS: [RegExp, string][] = [
   [/\bIFD\b/, 'Alimentação'],
 ]
+
+/** [categoria, termos] do app, pra mostrar no grupo "Padrão" das regras. */
+export function defaultKeywords(): [string, string[]][] {
+  return CATEGORY_KEYWORDS.map(([keywords, category]) => [
+    category,
+    [
+      ...ISOLATED_KEYWORDS.filter(([, c]) => c === category).map(([p]) => p.source.replaceAll('\\b', '')),
+      ...keywords.map((k) => k.trim()),
+    ],
+  ])
+}
 
 export function guessCategory(description: string): string {
   const upper = stripAccents(description).toUpperCase()

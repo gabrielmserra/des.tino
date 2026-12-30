@@ -2211,6 +2211,42 @@ def save_dashboard_cards(config: list) -> None:
 # nunca configurou, ou se a migration 018 ainda não rodou no Supabase.
 # ---------------------------------------------------------------------------
 
+def get_import_rules() -> List[dict]:
+    """Regras de categoria da importação (migração 058), da mais nova à mais antiga."""
+    resp = get_client().table("import_rules").select("id,keywords,amount,category,group_name") \
+        .order("id", desc=True).execute()
+    return resp.data or []
+
+
+def save_import_rule(keywords: str, amount: Optional[float], category: str,
+                     group_name: Optional[str] = None, rule_id: Optional[int] = None) -> None:
+    """Com rule_id, atualiza a regra existente; sem ele, cria."""
+    row   = {"keywords": keywords, "amount": amount, "category": category, "group_name": group_name}
+    table = get_client().table("import_rules")
+    if rule_id is None:
+        table.insert(row).execute()
+    else:
+        table.update(row).eq("id", rule_id).execute()
+
+
+def delete_import_rule(rule_id: int) -> None:
+    get_client().table("import_rules").delete().eq("id", rule_id).execute()
+
+
+def search_transactions(query: str) -> List[dict]:
+    """Busca por palavras em todos os meses (RPC da migração 058). Pagina
+    porque a API devolve no máximo 1000 linhas por chamada."""
+    page_size, rows = 1000, []
+    while True:
+        resp = get_client().rpc("search_transactions", {
+            "p_query": query, "p_limit": page_size, "p_offset": len(rows),
+        }).execute()
+        page = resp.data or []
+        rows += page
+        if len(page) < page_size:
+            return rows
+
+
 def get_import_cutoff_day() -> int:
     from utils.helpers import DEFAULT_IMPORT_CUTOFF_DAY
     try:

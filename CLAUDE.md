@@ -1,6 +1,6 @@
 # des.tino
 
-Guia para trabalhar neste repositório. Escrito em 2026-12-29, atualizado na v4.7.7. Referência detalhada de telas, tabelas e RPCs:
+Guia para trabalhar neste repositório. Escrito em 2026-12-29, atualizado na v4.7.8. Referência detalhada de telas, tabelas e RPCs:
 `docs/FUNCIONALIDADES.md`.
 
 > O repositório é público. Não coloque aqui (nem em nenhum arquivo versionado)
@@ -33,7 +33,7 @@ web/src -> lib/api.ts ---+--> Supabase (Postgres + Auth, RLS por usuário)
 Atalho iOS -> quick-tx --+
 ```
 
-- **Banco**: `docs/migrations/NNN_*.sql`, 001 a 057
+- **Banco**: `docs/migrations/NNN_*.sql`, 001 a 058
   aplicadas em produção (confirmado em 2026-12-29). RLS isola os usuários. As
   RPCs são `SECURITY INVOKER`. As tabelas `months`, `transactions`,
   `credit_cards`, `investments`, `investment_movements` e `goals` são anteriores
@@ -61,6 +61,7 @@ mudar uma regra, mude todas as cópias:
 | Mês de cobrança (dia de corte) | `utils/helpers.py` ↔ `web/src/lib/format.ts` ↔ `billing_month` (SQL) |
 | Mês em que as telas abrem | `utils/helpers.py:default_month` ↔ `web/src/lib/format.ts:defaultMonth` |
 | Categorias por palavra-chave | `parsers/base.py` ↔ `web/src/lib/parsers/base.ts` ↔ `quick-tx/index.ts` |
+| Regras de categoria do usuário | `utils/import_rules.py` ↔ `web/src/lib/importRules.ts` |
 | Parsers de extrato | `parsers/` ↔ `web/src/lib/parsers/` |
 | Guru Financeiro | `ui/dashboard.py:_build_tips` ↔ `web/src/lib/tips.ts` |
 | Sugestão de orçamento | `utils/plan_strategy.py` ↔ `web/src/lib/planStrategy.ts` |
@@ -126,6 +127,12 @@ Não reverta sem falar com o usuário.
   confirmado, não duplicado.
 - Duplicata = mesmo valor, mesmo dia exato e descrição parecida (≥ 0,6), comparada
   com `import_raw`, que não muda se o lançamento for renomeado.
+- Regras de categoria do usuário (`import_rules`) valem só na importação e só para
+  saídas. Vence a mais específica: com valor, depois texto mais longo.
+  Grupo é só organização; o "Padrão" é de leitura e sai das palavras-chave do código.
+- As palavras-chave do código valem para todas as contas: só termos genéricos e
+  redes conhecidas. Estabelecimento específico vira regra do usuário. O quick-tx,
+  que só atende o dono, não lê as regras e mantém os termos dele no código.
 - O dia de corte só move lançamentos importados, nunca os manuais.
 
 **Produto e técnica**

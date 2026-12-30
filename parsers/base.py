@@ -3,7 +3,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, time as _time
-from typing import List, Optional, Protocol
+from typing import List, Optional, Protocol, Tuple
 
 
 def strip_accents(text: str) -> str:
@@ -89,6 +89,8 @@ class BankParser(Protocol):
 
 # Palavras-chave → categoria, aplicadas sobre a descrição em maiúsculas sem
 # acento. Best-effort — o usuário sempre pode ajustar na tela de revisão.
+# Valem pra TODOS os usuários: só termos genéricos e redes conhecidas.
+# Estabelecimento específico de alguém vira regra dele (import_rules).
 # Pix/TED pra pessoa física (só o nome, sem palavra-chave de estabelecimento)
 # nunca vai ser categorizado automaticamente — não tem como saber o motivo
 # só pela descrição, fica "Outros" mesmo e o usuário ajusta na revisão.
@@ -98,8 +100,8 @@ _CATEGORY_KEYWORDS = [
       "PIZZA", "BURGER", "BURGUER", "ACOUGUE", "MERCADO", "SUPERMERCADO",
       "HORTIFRUTI", "CULINARIA", "GASTRONOMIA", "DOCERIA", "SORVETERIA",
       "CONVENIENCIA", "EMPORIO", "BISTRO", "COZINHA", "BOTECO", "CERVEJARIA",
-      "ADEGA", "TODESCHINI", "BLUMENAUENSE", "CASA LUCE", "GRSA VOLVO",
-      "MASSAS", "ESPETINHOS", "ESPACO SOCCER", "ESFIHA", "ESFIRRA", "TEMAKI",
+      "ADEGA",
+      "MASSAS", "ESPETINHOS", "ESFIHA", "ESFIRRA", "TEMAKI",
       "SUSHI", "YAKISOBA", "CHURRASCO", "GRELHADOS", "QUITANDA", "ROTISSERIE",
       "FOOD TRUCK", "FOODTRUCK", "ACAI", "ACAITERIA", "CROCERIA", "PARRILLA",
       "CANTINA", "TRATTORIA", "TRATORIA", "CUISINE", "CUISINA", "CUCINA",
@@ -110,8 +112,7 @@ _CATEGORY_KEYWORDS = [
       "CREPERIA", "HAMBURGUERIA", "PASTELARIA", "PASTEL", "COXINHA",
       "SALGADERIA", "CARREFOUR", "ATACADAO", "ASSAI", "EXTRA", "PAO DE ACUCAR",
       "DIA SUPERMERCADO", "ANGELONI", "GIASSI", "BISTEK", "KOCH", "CONDOR",
-      "ZAFFARI", "MUFFATO", "FRIGORIFICO", "AISH BALADI", "LONATTO",
-      "WOK TO YOU"), "Alimentação"),
+      "ZAFFARI", "MUFFATO", "FRIGORIFICO"), "Alimentação"),
     (("UBER", "99APP", "99POP", "POSTO", "COMBUSTIVEL", "GASOLINA", "ETANOL",
       "AUTO POSTO", "PETRO", "ESTACIONAMENTO", "PEDAGIO", "METRO", "ONIBUS", "PARKING",
       "PASSAGEM", "LOCADORA", "OFICINA", "AUTOPECAS", "BORRACHARIA",
@@ -135,8 +136,7 @@ _CATEGORY_KEYWORDS = [
       "GAME PASS", "PLAYSTATION PLUS", "STEAM", "KINDLE UNLIMITED", "ADOBE",
       "CANVA", "CHATGPT", "OPENAI", "NOTION", "DROPBOX", "ONEDRIVE"), "Assinaturas"),
     (("CINEMA", "INGRESSO", "TEATRO", "SHOW", "BALADA", "JOGO", "GAMING",
-      "APOSTA", "BET", "BOLICHE", "PARQUE", "CLUBE", "FESTA", "EVENTO",
-      "RUINA", "SHOPPING", "BAR ", "BEER", "BOA PRACA", "CARDOSOGARDEN",
+      "APOSTA", "BET", "BOLICHE", "PARQUE", "CLUBE", "FESTA", "EVENTO", "SHOPPING", "BAR ", "BEER",
       "KARTODROMO", "ESCAPE ROOM", "ZOOLOGICO",
       "MUSEU", "EXPOSICAO", "FESTIVAL", "CASA NOTURNA", "PUB ", "KARAOKE",
       "SINUCA", "BILHAR", "FLIPERAMA", "SYMPLA", "EVENTIM"), "Lazer"),
@@ -174,6 +174,14 @@ _INVESTMENT_KEYWORDS = ("TESOURO DIRETO", "APLICACAO", "APLICAÇÃO", "RESGATE",
 _ISOLATED_KEYWORDS = [
     (re.compile(r"\bIFD\b"), "Alimentação"),
 ]
+
+
+def default_keywords() -> List[Tuple[str, List[str]]]:
+    """(categoria, termos) do app, pra mostrar no grupo "Padrão" das regras."""
+    return [(category,
+             [p.pattern.replace(r"\b", "") for p, c in _ISOLATED_KEYWORDS if c == category]
+             + [k.strip() for k in keywords])
+            for keywords, category in _CATEGORY_KEYWORDS]
 
 
 def guess_category(description: str) -> str:
